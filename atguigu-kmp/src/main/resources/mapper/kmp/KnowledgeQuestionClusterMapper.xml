@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.atguigu.kmp.mapper.KnowledgeQuestionClusterMapper">
+
+    <resultMap id="KnowledgeQuestionCluster" type="com.atguigu.kmp.entity.KnowledgeQuestionCluster" autoMapping="true">
+
+        <id property="id" column="id"/>
+        <result property="recentQuestions" column="recent_questions"
+                javaType="java.util.List"
+                typeHandler="com.atguigu.kmp.typehandler.KnowledgeRecentQuestionListTypeHandler"
+                jdbcType="VARCHAR"/>
+
+    </resultMap>
+
+    <select id="selectQuestionCluster" resultMap="KnowledgeQuestionCluster">
+        select kkqc.* , kkg.knowledge_group_name , kku.knowledge_unit_name
+        from kmp_knowledge_question_cluster kkqc
+        left join kmp_knowledge_group kkg on kkg.id = kkqc.knowledge_group_id and kkg.is_deleted = 0
+        left join kmp_knowledge_unit kku on kku.id = kkqc.knowledge_unit_id and kku.is_deleted = 0
+        where kkqc.is_deleted = 0
+        <if test="query.knowledgeUnitName != null and query.knowledgeUnitName != ''">
+            and kku.knowledge_unit_name like concat('%', #{query.knowledgeUnitName}, '%')
+        </if>
+        <if test="query.standardQuestion != null and query.standardQuestion != ''">
+            and kkqc.standard_question like concat('%', #{query.standardQuestion}, '%')
+        </if>
+        <if test="query.status != null">
+            and kkqc.status = #{query.status}
+        </if>
+        order by kkqc.update_time desc
+    </select>
+
+    <!--
+        热门 FAQ：当前知识单元下已发布的问题簇，按热度分倒序取前 N 条。
+        只取 id、standard_question、hot_score 三列：recent_questions 是 JSON 列，
+        resultType 没有 typeHandler，取全列会报解析异常。
+        status = 2 对应 QuestionClusterConstants.STATUS_PUBLISHED（XML 里引用不了 Java 常量）。
+        LIMIT 由参数传入，不经过分页插件。
+    -->
+    <select id="selectRecommendedFaqs" resultType="com.atguigu.kmp.entity.KnowledgeQuestionCluster">
+        SELECT
+            qc.id AS id,
+            qc.standard_question AS standard_question,
+            ROUND(100 * (
+                      0.35 * LEAST(COALESCE(qc.association_count, 0) / 20.0, 1)
+                    + 0.20 * LEAST(COALESCE(qc.faq_click_count, 0) / 10.0, 1)
+                    + 0.25 * LEAST((COALESCE(qc.faq_click_count, 0) + 1)
+                                   / (COALESCE(qc.exposure_count, 0) + 5.0), 1)
+                    + 0.20 * ((COALESCE(qc.helpful_count, 0) + 1)
+                              / (COALESCE(qc.helpful_count, 0) + COALESCE(qc.unhelpful_count, 0) + 2.0))
+                ), 2) AS hot_score
+        FROM kmp_knowledge_question_cluster qc
+        INNER JOIN kmp_knowledge_unit ku
+                ON ku.id = qc.knowledge_unit_id
+               AND ku.is_deleted = 0
+        WHERE qc.is_deleted = 0
+          AND qc.status = 2
+          AND ku.knowledge_unit_name = #{itemName}
+        ORDER BY hot_score DESC,
+                 qc.association_count DESC,
+                 qc.faq_click_count DESC,
+                 qc.id DESC
+        LIMIT #{limit}
+    </select>
+</mapper>
